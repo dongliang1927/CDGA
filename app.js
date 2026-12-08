@@ -241,8 +241,21 @@ views.home = function(el){
       </div>
     </div>
     <hr class="sp">
+    <div class="card" style="display:flex;gap:18px;align-items:center">
+      <div id="qrcode" style="background:#fff;padding:8px;border-radius:8px;flex:none"></div>
+      <div>
+        <h3 style="font-size:14px;color:var(--text);margin-bottom:6px">手机刷题</h3>
+        <p class="small muted" style="margin-bottom:8px">手机扫码（或微信扫一扫）直接打开移动版，无需传文件；题库更新后刷新即最新。</p>
+        <input id="mobUrl" readonly style="width:100%;font-size:12px;font-family:monospace" value="">
+      </div>
+    </div>
     ${last ? `<div class="card small muted">最近校验：${fmtDate(last.ts)} · 得分 <b class="${last.score>=60?"pass":"fail"}">${last.score}</b> · 用时 ${fmtDur(last.duration)} · <a class="link" id="lastReport">查看报告</a></div>` : `<div class="card small muted">尚未执行过校验任务。</div>`}
   `;
+  // 手机版二维码：优先用配置的 Pages 地址，否则给局域网地址
+  const mobUrl = LS.get("mob_url", "https://dongliang1927.github.io/CDGA/m.html");
+  el.querySelector("#mobUrl").value = mobUrl;
+  try{ new QRCode(el.querySelector("#qrcode"), {text: mobUrl, width: 110, height: 110, correctLevel: QRCode.CorrectLevel.M}); }catch(e){}
+  el.querySelector("#mobUrl").onclick = function(){ this.select(); };
   el.querySelector("#goPractice").onclick = ()=>go("practice");
   el.querySelector("#goExam").onclick = ()=>go("exam");
   const lr = el.querySelector("#lastReport");
