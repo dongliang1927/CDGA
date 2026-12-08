@@ -11,6 +11,8 @@ desktop.ini
 nohup.out
 .dds_port
 .dds.log
+__pycache__/
+*.pyc
 
 # 本地数据备份（勿提交个人刷题记录）
 dds-backup-*.json
