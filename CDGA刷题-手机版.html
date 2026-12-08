@@ -188,10 +188,24 @@ window.GHSync = (function(){
   /* 同步主入口：拉远端 → 与本地合并 → 推回 → 返回合并后的数据 */
   async function sync(localData){
     if (!ready()) throw new Error("未配置同步");
-    const { data: remote, sha } = await pull();
-    const merged = merge(localData, remote);
-    const newSha = await push(merged, sha);
-    return { merged, sha: newSha };
+    let local = localData;
+    for (let attempt = 0; attempt < 3; attempt++){
+      const { data: remote, sha } = await pull();
+      const merged = merge(local, remote);
+      try{
+        const newSha = await push(merged, sha);
+        return { merged, sha: newSha };
+      }catch(e){
+        // 409 / does-not-match = SHA 冲突（另一端刚推过），重拉最新再合并重推
+        const msg = String(e && e.message || "");
+        if ((msg.includes("409") || /does not match/i.test(msg)) && attempt < 2){
+          local = merged;          // 用已合并的作为新基准，避免丢本地改动
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw new Error("同步冲突，请稍后再试");
   }
 
   return { cfg, saveCfg, clearCfg, ready, pull, push, sync, merge };
