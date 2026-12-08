@@ -215,8 +215,9 @@ function vPractice(el){
 }
 function shuffle(a){const r=[...a];for(let i=r.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[r[i],r[j]]=[r[j],r[i]];}return r;}
 
-function startPractice(qs,label,sid,startIdx){
+function startPractice(qs,label,sid,startIdx,fromWrong){
   quiz={mode:"practice",running:true,qs,idx:Math.min(startIdx||0,qs.length-1),label,sid,
+        fromWrong:!!fromWrong,   // 是否来自错题重刷（答对则移出错题集）
         done:{},   // {idx:{pick,ok}} 本次会话内记住作答痕迹，返回上一题时保留
         showAi:{}};
   renderQuiz();
@@ -381,7 +382,13 @@ function renderQuiz(){
       // 记录进度/错题
       const prog=S.prog(),p=prog[q.id]||{seen:0,ok:0,bad:0};
       p.seen++;ok?p.ok++:p.bad++;prog[q.id]=p;S.saveProg(prog);
-      if(!ok){const w=S.wrong();w[q.id]={count:(w[q.id]&&w[q.id].count||0)+1,ts:Date.now()};S.saveWrong(w);}
+      if(!ok){
+        const w=S.wrong();w[q.id]={count:(w[q.id]&&w[q.id].count||0)+1,ts:Date.now()};S.saveWrong(w);
+      }else if(st.fromWrong){
+        // 错题重刷答对 → 移出错题集
+        const w=S.wrong();
+        if(w[q.id]){ delete w[q.id]; S.saveWrong(w); toast("已攻克，移出错题集"); }
+      }
       savePMark();
       // 答对：短暂高亮后自动下一题；答错：停留看解析
       if(ok){
@@ -430,16 +437,22 @@ function vWrong(el){
   if(!ids.length){el.innerHTML=`<div class="empty">暂无错题<br><span class="small">练习答错或模考未通过的题会进这里</span></div>`;return;}
   el.innerHTML=`
     <button class="btn primary" id="drill" style="margin-bottom:12px">集中重刷（${ids.length}）</button>
+    <p class="muted small" style="margin:0 2px 12px">重刷答对即移出错题集；点单题可单独重练</p>
     ${ids.slice(0,100).map(id=>{const q=findQ(id);if(!q)return"";return`
       <div class="rev">
         <div class="meta"><span class="tag">${q._b}</span><span class="tag" style="color:var(--bad)">错${w[id].count}次</span></div>
         <div class="st">${esc(q.s.slice(0,60))}${q.s.length>60?"…":""}</div>
         <div class="meta">正确 <b style="color:var(--ok)">${q.a}</b></div>
+        <button class="btn sm ghost" data-retry="${id}" style="margin-top:8px">重练这题</button>
       </div>`;}).join("")}`;
   el.querySelector("#drill").onclick=()=>{
     const qs=ids.map(id=>findQ(id)).filter(Boolean);
-    startPractice(qs,"错题重刷",null,0);
+    startPractice(qs,"错题重刷",null,0,true);
   };
+  el.querySelectorAll("[data-retry]").forEach(b=>b.onclick=()=>{
+    const q=findQ(b.dataset.retry);
+    if(q) startPractice([q],"单题重练",null,0,true);
+  });
 }
 
 function vMe(el){

@@ -306,7 +306,7 @@ function startPractice(questions, label, opts){
   quizState = {
     mode:"practice", running:true, qs:questions,
     idx: Math.min(opts.startIdx||0, Math.max(0, questions.length-1)),
-    label, sid: opts.sid||null, drill: !!opts.drill,
+    label, sid: opts.sid||null, drill: !!opts.drill, fromWrong: !!opts.fromWrong,
   };
   renderQuiz();
 }
@@ -556,6 +556,10 @@ function renderQuiz(){
         const w = store.wrong();
         w[q.id] = {count:(w[q.id]?.count||0)+1, lastTs:Date.now(), src:"practice"};
         store.saveWrong(w);
+      } else if (st.fromWrong){
+        // 错题重练答对 → 移出异常记录
+        const w = store.wrong();
+        if (w[q.id]){ delete w[q.id]; store.saveWrong(w); toast("已攻克，移出异常记录"); }
       }
     });
     el.querySelector("#showAnsBtn").onclick = ()=>revealPractice(el, q, st, null, true);
@@ -695,10 +699,11 @@ views.wrong = function(el){
       <button class="btn sm primary" id="drillWrong">集中复核全部</button>
       <button class="btn sm danger" id="clearWrong" style="margin-left:8px">清空</button>
     </div>
+    <p class="small faint" style="margin-bottom:10px">复核答对即移出异常记录；点「重练」单独攻克某一题</p>
     <div id="wlist"></div>`;
   el.querySelector("#drillWrong").onclick = ()=>{
     const qs = ids.map(id=>findQuestion(id)).filter(Boolean);
-    startPractice(qs, "异常记录复核", {drill:true});
+    startPractice(qs, "异常记录复核", {drill:true, fromWrong:true});
   };
   el.querySelector("#clearWrong").onclick = ()=>{
     modal(`<p style="margin-bottom:14px">确认清空全部 ${ids.length} 条异常记录？该操作不影响历史报告。</p>
@@ -714,9 +719,19 @@ views.wrong = function(el){
       <div class="meta small" style="margin-bottom:4px"><span class="tag">${esc(q._bank)}</span> <span class="tag" style="color:var(--bad)">×${w.count}</span> <span class="faint">${fmtDate(w.lastTs)}</span></div>
       <div class="st small">${esc(q.stem.slice(0,80))}${q.stem.length>80?"…":""}</div>
       <div class="meta">标准答案：<b style="color:var(--ok)">${q.answer}</b></div>
-      <div style="margin-top:6px"><button class="btn sm" data-ai="${id}">AI 解读</button><span class="ai-slot small muted" id="ai_${id}" style="margin-left:10px"></span></div>
+      <div style="margin-top:6px;display:flex;gap:8px;align-items:center">
+        <button class="btn sm primary" data-retry="${id}">重练</button>
+        <button class="btn sm" data-ai="${id}">AI 解读</button>
+        <span class="ai-slot small muted" id="ai_${id}" style="margin-left:4px"></span>
+      </div>
     </div>`;
   }).join("");
+  list.querySelectorAll("[data-retry]").forEach(b=>{
+    b.onclick = ()=>{
+      const q = findQuestion(b.dataset.retry);
+      if (q) startPractice([q], "单题重练", {drill:true, fromWrong:true});
+    };
+  });
   list.querySelectorAll("[data-ai]").forEach(b=>{
     b.onclick = ()=>aiExplain(b.dataset.ai, list.querySelector("#ai_"+CSS.escape(b.dataset.ai)));
   });
