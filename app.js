@@ -1278,7 +1278,7 @@ async function drawPane(i){
       p.zoom = Math.min(2.2, Math.max(.4, (bodyEl.clientWidth - 48) / base.width));
     }
     // 首次构建页面骨架（占位 div），随后按可见性渲染
-    if (!p.built){
+    if (!p.built || !bd.querySelector(".pg-holder")){
       bd.innerHTML = "";
       const frag = document.createDocumentFragment();
       p.pageEls = [];
@@ -1286,7 +1286,7 @@ async function drawPane(i){
         const holder = document.createElement("div");
         holder.className = "pg-holder";
         holder.dataset.pg = n;
-        holder.style.cssText = "display:flex;justify-content:center;margin-bottom:14px;";
+        holder.style.cssText = "display:flex;justify-content:center;margin:0 auto 14px;";
         const ph = document.createElement("div");
         ph.className = "pg-ph";
         ph.dataset.pg = n;
@@ -1296,6 +1296,7 @@ async function drawPane(i){
       }
       bd.appendChild(frag);
       p.built = true;
+      p.sized = false;          // 重建了骨架，需重新设置占位尺寸
       p.renderedPages = {};
       // 滚动监听：更新当前页 + 懒渲染
       if (p.scrollHandler) bd.removeEventListener("scroll", p.scrollHandler);
