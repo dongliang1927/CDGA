@@ -1080,66 +1080,31 @@ function renderReader(){
   R.querySelectorAll("[data-zo]").forEach(b=>b.onclick = ()=>zoomPane(+b.dataset.zo, -.15));
   R.querySelectorAll("[data-toc]").forEach(b=>b.onclick = ()=>{
     const i = +b.dataset.toc;
-    st.panes[i].tocOn = !st.panes[i].tocOn;
-    renderReader();
+    const p = st.panes[i];
+    p.tocOn = !p.tocOn;
+    b.classList.toggle("on", p.tocOn);
+    const panel = document.querySelector(`[data-tocpanel="${i}"]`);
+    if (panel) panel.classList.toggle("on", p.tocOn);
+    // zoom 以 pane-body 宽度计算，目录开合不影响页面大小，无需重建
   });
   R.querySelectorAll("[data-page]").forEach(inp=>inp.onchange = ()=>{
     const i = +inp.dataset.page, p = st.panes[i];
     if (!p.pdf) return;
-    p.page = Math.min(p.pdf.numPages, Math.max(1, parseInt(inp.value)||1));
-    drawPane(i);
+    const n = Math.min(p.pdf.numPages, Math.max(1, parseInt(inp.value)||1));
+    scrollToPage(i, n, false);
   });
-  /* 触摸板丝滑滑动：默认平滑滚动，滚到页面底/顶再翻页 */
+  /* 触摸板丝滑连续滚动：wheel 让浏览器原生平滑滚动（连续模式下面面已垂直堆叠） */
   R.querySelectorAll("[data-bd]").forEach(bd=>{
-    let accum = 0, accumT = 0;
-    bd.addEventListener("wheel", e=>{
-      e.preventDefault();
-      const i = +bd.dataset.bd;
-      const p = st.panes[i];
-      const el = bd;
-      const dy = e.deltaY;
-      // 内容可滚动时：丝滑滚动
-      const canDown = el.scrollTop + el.clientHeight < el.scrollHeight - 2;
-      const canUp = el.scrollTop > 2;
-      if ((dy > 0 && canDown) || (dy < 0 && canUp)){
-        el.scrollTop += dy;
-        accum = 0;
-        return;
-      }
-      // 已到边缘：累积增量，超过阈值才翻页（避免误触）
-      const now = Date.now();
-      if (now - accumT > 300) accum = 0;
-      accumT = now;
-      accum += dy;
-      if (Math.abs(accum) > 120){
-        turnPage(i, accum > 0 ? 1 : -1);
-        accum = 0;
-      }
-    }, {passive:false});
-    // 鼠标点哪个窗格，键盘就控制哪个
     bd.addEventListener("mousedown", ()=>{ st.focusPane = +bd.dataset.bd; updatePaneFocus(); });
   });
   R.querySelectorAll(".pane").forEach((pEl, i)=>{
     pEl.addEventListener("mousedown", ()=>{ st.focusPane = i; updatePaneFocus(); });
   });
   updatePaneFocus();
-  // 渲染各窗格的目录面板（数据来自 p.toc 缓存）
+  // 渲染各窗格的目录面板（数据来自 p.toc 缓存；未加载则 loadToc 完成后会自动重渲染）
   st.panes.forEach((p,i)=>{
-    const box = document.querySelector(`[data-toclist="${i}"]`);
-    if (!box) return;
-    if (!p.docId){ box.innerHTML = `<div class="toc-empty">选择资料后显示</div>`; return; }
-    if (!p.toc){ box.innerHTML = `<div class="toc-empty">读取中…</div>`; return; }
-    if (!p.toc.length){ box.innerHTML = `<div class="toc-empty">该资料没有内嵌目录</div>`; return; }
-    box.innerHTML = p.toc.map((t,idx)=>
-      `<div class="toc-item lvl${t.depth+1}" data-tocpg="${t.page||""}" data-tocidx="${idx}" title="${esc(t.title)}">${esc(t.title)}</div>`
-    ).join("");
-    box.querySelectorAll("[data-tocpg]").forEach(el=>el.onclick = ()=>{
-      const pg = parseInt(el.dataset.tocpg);
-      if (!pg || !p.pdf) return;
-      p.page = Math.min(p.pdf.numPages, Math.max(1, pg));
-      drawPane(i);
-    });
-    highlightToc(i);
+    if (p.pdf && p.pdf.__toc && !p.toc) p.toc = p.pdf.__toc;   // renderReader 重建后从 pdf 缓存恢复
+    renderTocPanel(i);
   });
 
   // 挂载已选择的窗格
@@ -1172,8 +1137,8 @@ async function mountPane(i){
       p.pdf = await pdfjsLib.getDocument({data: buf}).promise;
       const totalEl = document.querySelector(`[data-total="${i}"]`);
       if (totalEl) totalEl.textContent = "/ " + p.pdf.numPages;
-      await loadToc(i);   // 缓存目录到 p.toc，供 renderReader 渲染
     }
+    if (!p.toc) await loadToc(i);   // 缓存目录到 p.toc，供 renderReader 渲染
     await drawPane(i);
   }catch(e){
     const bd = document.querySelector(`[data-bd="${i}"]`);
@@ -1186,10 +1151,10 @@ async function loadToc(i){
   const st = readerState; if (!st) return;
   const p = st.panes[i];
   if (!p || !p.pdf) return;
-  if (p.toc) return;   // 已缓存
+  if (p.pdf.__toc){ p.toc = p.pdf.__toc; renderTocPanel(i); return; }   // 已缓存（挂在 pdf 上，renderReader 重建不丢）
   try{
     const outline = await p.pdf.getOutline();
-    if (!outline || !outline.length){ p.toc = []; return; }
+    if (!outline || !outline.length){ p.toc = []; p.pdf.__toc = []; renderTocPanel(i); return; }
     const flat = [];
     async function walk(items, depth){
       for (const it of items){
@@ -1203,10 +1168,34 @@ async function loadToc(i){
       }
     }
     await walk(outline, 0);
+    p.pdf.__toc = flat;
     p.toc = flat;
+    renderTocPanel(i);
   }catch(e){
-    p.toc = [];
+    p.toc = []; p.pdf.__toc = [];
+    renderTocPanel(i);
   }
+}
+
+/* 渲染目录面板（独立函数，loadToc 完成后和 renderReader 都会调用） */
+function renderTocPanel(i){
+  const st = readerState; if (!st) return;
+  const p = st.panes[i];
+  const box = document.querySelector(`[data-toclist="${i}"]`);
+  if (!box || !p) return;
+  if (!p.docId){ box.innerHTML = `<div class="toc-empty">选择资料后显示</div>`; return; }
+  if (!p.toc){ box.innerHTML = `<div class="toc-empty">读取中…</div>`; return; }
+  if (!p.toc.length){ box.innerHTML = `<div class="toc-empty">该资料没有内嵌目录</div>`; return; }
+  box.innerHTML = p.toc.map((t,idx)=>
+    `<div class="toc-item lvl${t.depth+1}" data-tocpg="${t.page||""}" data-tocidx="${idx}" title="${esc(t.title)}">${esc(t.title)}</div>`
+  ).join("");
+  box.querySelectorAll("[data-tocpg]").forEach(el=>el.onclick = ()=>{
+    const pg = parseInt(el.dataset.tocpg);
+    if (!pg || !p.pdf) return;
+    const n = Math.min(p.pdf.numPages, Math.max(1, pg));
+    scrollToPage(i, n, true);
+  });
+  highlightToc(i);
 }
 
 /* 目录中定位当前页所属章节并高亮 */
@@ -1224,51 +1213,192 @@ function highlightToc(i){
   if (cur && cur.scrollIntoView) cur.scrollIntoView({block:"nearest"});
 }
 
+/* ===== 连续滚动模式：所有页垂直堆叠，触摸板丝滑跨页 ===== */
+
+/* 渲染整份 PDF 为一个垂直堆叠的长画布容器（懒加载可视区附近的页） */
 async function drawPane(i){
   const st = readerState; if (!st) return;
   const p = st.panes[i];
-  if (!p.pdf || p.rendering) { return; }
+  if (!p.pdf || p.rendering) return;
   p.rendering = true;
   try{
     const bd = document.querySelector(`[data-bd="${i}"]`);
     if (!bd){ p.rendering = false; return; }
-    const page = await p.pdf.getPage(p.page);
+    // 计算缩放
     if (!p.zoom){
-      const base = page.getViewport({scale:1});
-      p.zoom = Math.min(2.2, Math.max(.4, (bd.clientWidth - 40) / base.width));
+      const firstPage = await p.pdf.getPage(1);
+      const base = firstPage.getViewport({scale:1});
+      // 用 pane-body（不含目录面板）的宽度，保证目录开合不改变页面大小
+      const bodyEl = bd.closest(".pane-body") || bd;
+      p.zoom = Math.min(2.2, Math.max(.4, (bodyEl.clientWidth - 48) / base.width));
     }
-    const vp = page.getViewport({scale: p.zoom * (window.devicePixelRatio>1?1.6:1)});
-    const canvas = document.createElement("canvas");
-    canvas.width = vp.width; canvas.height = vp.height;
-    canvas.style.width = (vp.width/(window.devicePixelRatio>1?1.6:1))+"px";
-    await page.render({canvasContext: canvas.getContext("2d"), viewport: vp}).promise;
-    bd.innerHTML = "";
-    bd.appendChild(canvas);
+    // 首次构建页面骨架（占位 div），随后按可见性渲染
+    if (!p.built){
+      bd.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      p.pageEls = [];
+      for (let n=1; n<=p.pdf.numPages; n++){
+        const holder = document.createElement("div");
+        holder.className = "pg-holder";
+        holder.dataset.pg = n;
+        holder.style.cssText = "display:flex;justify-content:center;margin-bottom:14px;";
+        const ph = document.createElement("div");
+        ph.className = "pg-ph";
+        ph.dataset.pg = n;
+        holder.appendChild(ph);
+        frag.appendChild(holder);
+        p.pageEls.push(holder);
+      }
+      bd.appendChild(frag);
+      p.built = true;
+      p.renderedPages = {};
+      // 滚动监听：更新当前页 + 懒渲染
+      if (p.scrollHandler) bd.removeEventListener("scroll", p.scrollHandler);
+      p.scrollHandler = ()=>onPaneScroll(i);
+      bd.addEventListener("scroll", p.scrollHandler, {passive:true});
+    }
+    // 设置每页占位尺寸
+    await ensurePageSizes(i);
+    // 渲染当前页附近
+    await renderVisiblePages(i);
+    // 恢复/定位到目标页
+    scrollToPage(i, p.page, false);
     const inp = document.querySelector(`[data-page="${i}"]`);
     if (inp) inp.value = p.page;
-    // 阅读进度记忆
-    const marks = LS.get("docmarks", {});
-    marks[p.docId] = p.page;
-    LS.set("docmarks", marks);
-    // 翻页后回滚到顶部 + 更新目录高亮
-    bd.scrollTop = 0;
     highlightToc(i);
   } finally { p.rendering = false; }
+}
+
+/* 测量并设置每页占位的宽高（用第 1 页尺寸近似所有页，避免逐页 getViewport 太慢） */
+async function ensurePageSizes(i){
+  const st = readerState; if (!st) return;
+  const p = st.panes[i];
+  if (p.sized || !p.pdf) return;
+  const scale = p.zoom * (window.devicePixelRatio>1?1.6:1);
+  const cssScale = p.zoom;
+  const firstPage = await p.pdf.getPage(1);
+  const vp = firstPage.getViewport({scale: cssScale});
+  p.pageW = Math.round(vp.width);
+  p.pageH = Math.round(vp.height);
+  document.querySelectorAll(`[data-bd="${i}"] .pg-ph`).forEach(ph=>{
+    ph.style.width = p.pageW + "px";
+    ph.style.height = p.pageH + "px";
+    ph.style.background = "#20242b";
+    ph.style.borderRadius = "2px";
+  });
+  p.sized = true;
+}
+
+/* 渲染可视区（及前后各 1 页）的页为 canvas */
+async function renderVisiblePages(i){
+  const st = readerState; if (!st || !st.panes[i]) return;
+  const p = st.panes[i];
+  if (!p.pdf || !p.built) return;
+  const bd = document.querySelector(`[data-bd="${i}"]`);
+  if (!bd) return;
+  const top = bd.scrollTop, bottom = top + bd.clientHeight;
+  // 找出可视页范围
+  let firstVis = 1, lastVis = 1;
+  let acc = 0;
+  const gap = 14;
+  for (let n=1;n<=p.pdf.numPages;n++){
+    const h = (p.pageH||800) + gap;
+    if (acc + h >= top && firstVis===1 && acc < top) firstVis = n;
+    if (acc <= bottom) lastVis = n;
+    acc += h;
+  }
+  const from = Math.max(1, firstVis-1), to = Math.min(p.pdf.numPages, lastVis+1);
+  for (let n=from;n<=to;n++){
+    if (p.renderedPages[n]) continue;
+    p.renderedPages[n] = true;   // 先标记，防止并发重复渲染
+    renderSinglePage(i, n);
+  }
+}
+
+async function renderSinglePage(i, n){
+  const st = readerState; if (!st || !st.panes[i]) return;
+  const p = st.panes[i];
+  try{
+    const holder = p.pageEls[n-1];
+    if (!holder) return;
+    const ph = holder.querySelector(".pg-ph");
+    const page = await p.pdf.getPage(n);
+    const scale = p.zoom * (window.devicePixelRatio>1?1.6:1);
+    const vp = page.getViewport({scale});
+    const cssScale = p.zoom;
+    const cvp = page.getViewport({scale: cssScale});
+    const canvas = document.createElement("canvas");
+    canvas.width = vp.width; canvas.height = vp.height;
+    canvas.style.width = Math.round(cvp.width)+"px";
+    canvas.style.height = Math.round(cvp.height)+"px";
+    canvas.style.boxShadow = "0 2px 18px rgba(0,0,0,.55)";
+    await page.render({canvasContext: canvas.getContext("2d"), viewport: vp}).promise;
+    // 精确尺寸（不同页可能宽高不同）
+    holder.style.marginBottom = "14px";
+    ph.replaceWith(canvas);
+  }catch(e){ /* 单页失败忽略 */ }
+}
+
+/* 滚动时：渲染可视页 + 更新当前页码/进度/目录 */
+let scrollRaf = {};
+function onPaneScroll(i){
+  const st = readerState; if (!st) return;
+  if (scrollRaf[i]) return;
+  scrollRaf[i] = requestAnimationFrame(()=>{
+    scrollRaf[i] = null;
+    const p = st.panes[i];
+    if (!p || !p.built) return;
+    renderVisiblePages(i);
+    const bd = document.querySelector(`[data-bd="${i}"]`);
+    if (!bd) return;
+    // 当前页 = 滚动位置中线所在的页
+    const mid = bd.scrollTop + bd.clientHeight/3;
+    const gap = 14, h = (p.pageH||800)+gap;
+    const cur = Math.min(p.pdf.numPages, Math.max(1, Math.floor(mid/h)+1));
+    if (cur !== p.page){
+      p.page = cur;
+      const inp = document.querySelector(`[data-page="${i}"]`);
+      if (inp) inp.value = cur;
+      const marks = LS.get("docmarks", {});
+      marks[p.docId] = cur;
+      LS.set("docmarks", marks);
+      highlightToc(i);
+    }
+  });
+}
+
+/* 滚动到指定页（丝滑） */
+function scrollToPage(i, n, smooth=true){
+  const st = readerState; if (!st) return;
+  const p = st.panes[i];
+  const bd = document.querySelector(`[data-bd="${i}"]`);
+  if (!bd || !p.built) return;
+  const holder = p.pageEls[n-1];
+  if (!holder) return;
+  p.page = n;
+  const y = holder.offsetTop - 14;
+  if (bd.scrollTo) bd.scrollTo({top: y, behavior: smooth ? "smooth" : "auto"});
+  else bd.scrollTop = y;
+  const inp = document.querySelector(`[data-page="${i}"]`);
+  if (inp) inp.value = n;
+  const marks = LS.get("docmarks", {});
+  marks[p.docId] = n;
+  LS.set("docmarks", marks);
+  highlightToc(i);
 }
 
 function turnPage(i, dir){
   const st = readerState; if (!st) return;
   const p = st.panes[i];
-  if (!p.pdf) return;
+  if (!p.pdf || !p.built) return;
   const np = Math.min(p.pdf.numPages, Math.max(1, p.page + dir));
   if (np === p.page) return;
-  p.page = np;
-  drawPane(i);
+  scrollToPage(i, np, true);
   if (st.sync && st.dual){
     const j = i===0?1:0, q = st.panes[j];
-    if (q && q.pdf){
-      q.page = Math.min(q.pdf.numPages, Math.max(1, q.page + dir));
-      drawPane(j);
+    if (q && q.pdf && q.built){
+      const nq = Math.min(q.pdf.numPages, Math.max(1, q.page + dir));
+      scrollToPage(j, nq, true);
     }
   }
 }
@@ -1277,6 +1407,8 @@ function zoomPane(i, dz){
   const p = st.panes[i];
   if (!p.pdf) return;
   p.zoom = Math.min(4, Math.max(.3, (p.zoom||1) + dz));
+  // 缩放需重建：清缓存重渲染
+  p.built = false; p.sized = false; p.renderedPages = {}; p.pageEls = null;
   drawPane(i);
 }
 function closeReader(){

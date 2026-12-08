@@ -164,8 +164,11 @@ tr:last-child td{border-bottom:none}
 .pane-hd{flex:none;display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px}
 .pane-hd select{flex:1;min-width:0;font-size:12px;padding:3px 6px}
 .pane-hd input{width:52px;text-align:center;font-size:12px;padding:3px 4px}
-.pane-bd{flex:1;overflow:auto;background:#0d0f12;display:flex;justify-content:center;padding:14px}
-.pane-bd canvas{display:block;max-width:none;box-shadow:0 2px 18px rgba(0,0,0,.55);height:fit-content}
+.pane-bd{flex:1;overflow:auto;background:#0d0f12;padding:14px 24px}
+.pane-bd canvas{display:block;max-width:none;box-shadow:0 2px 18px rgba(0,0,0,.55)}
+/* 连续滚动：页占位 */
+.pg-holder{display:flex;justify-content:center}
+.pg-ph{display:block}
 /* 夜间阅读：反色滤镜，白底变黑底（仅显示层，无需重绘） */
 .pane-bd.dark canvas{filter:invert(.92) hue-rotate(180deg) contrast(.92) brightness(.9)}
 .pane-empty{margin:auto;color:var(--faint);font-size:13px;text-align:center}
