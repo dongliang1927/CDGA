@@ -9,6 +9,8 @@ desktop.ini
 # 日志与运行残留
 *.log
 nohup.out
+.dds_port
+.dds.log
 
 # 本地数据备份（勿提交个人刷题记录）
 dds-backup-*.json
