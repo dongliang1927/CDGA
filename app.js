@@ -1093,8 +1093,53 @@ function renderReader(){
     const n = Math.min(p.pdf.numPages, Math.max(1, parseInt(inp.value)||1));
     scrollToPage(i, n, false);
   });
-  /* 触摸板丝滑连续滚动：wheel 让浏览器原生平滑滚动（连续模式下面面已垂直堆叠） */
+  /* 触摸板丝滑连续滚动 + 捏合缩放（pinch = wheel + ctrlKey） */
   R.querySelectorAll("[data-bd]").forEach(bd=>{
+    let pinchAcc = 0, pinchT = 0;
+    bd.addEventListener("wheel", e=>{
+      const i = +bd.dataset.bd;
+      const p = st.panes[i];
+      if (e.ctrlKey){   // 捏合缩放（Mac 触摸板 pinch → wheel+ctrlKey）
+        e.preventDefault();
+        if (!p || !p.pdf) return;
+        const now = Date.now();
+        if (now - pinchT > 60){ /* 连续捏合时累积 */ }
+        pinchT = now;
+        // deltaY<0 = 张开=放大
+        const dz = -e.deltaY * 0.004;
+        const nz = Math.min(4, Math.max(.3, (p.zoom||1) + dz));
+        if (Math.abs(nz - p.zoom) > 0.01){
+          p.zoom = nz;
+          // 缩放需重建（防抖：连续捏合时只在停顿后重建一次），重建后回到当前页
+          clearTimeout(p._pinchTimer);
+          const keepPage = p.page;
+          p._pinchTimer = setTimeout(()=>{
+            p.built = false; p.sized = false; p.renderedPages = {}; p.pageEls = null;
+            p.page = keepPage;
+            drawPane(i);
+          }, 180);
+        }
+        return;
+      }
+      // 非捏合：纵向滚交给浏览器原生平滑滚动；横向滚动（deltaX）也保留给原生
+    }, {passive:false});
+    // Safari 兜底：捏合走 gesture 事件
+    let gStart = 0;
+    bd.addEventListener("gesturestart", e=>{ e.preventDefault(); gStart = e.scale; }, {passive:false});
+    bd.addEventListener("gesturechange", e=>{
+      e.preventDefault();
+      const i = +bd.dataset.bd, p = st.panes[i];
+      if (!p || !p.pdf || !gStart) return;
+      const nz = Math.min(4, Math.max(.3, (p.zoom||1) * (e.scale/gStart)));
+      gStart = e.scale;
+      if (Math.abs(nz - p.zoom) > 0.01){
+        p.zoom = nz;
+        clearTimeout(p._pinchTimer);
+        const keepPage = p.page;
+        p._pinchTimer = setTimeout(()=>{ p.built=false; p.sized=false; p.renderedPages={}; p.pageEls=null; p.page=keepPage; drawPane(i); }, 180);
+      }
+    }, {passive:false});
+    bd.addEventListener("gestureend", e=>{ e.preventDefault(); gStart = 0; }, {passive:false});
     bd.addEventListener("mousedown", ()=>{ st.focusPane = +bd.dataset.bd; updatePaneFocus(); });
   });
   R.querySelectorAll(".pane").forEach((pEl, i)=>{
