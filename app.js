@@ -779,6 +779,19 @@ views.banks = function(el){
       <button class="btn sm" id="importBtn">导入</button>
       <input type="file" id="impFile" accept=".json" style="display:none">
       <span class="faint">（清理浏览器数据前建议先导出）</span>
+    </div>
+    <div class="card">
+      <h4 style="color:var(--text);font-size:13px;margin-bottom:8px">记录云同步（与手机版互通）</h4>
+      <p class="small muted" style="margin-bottom:10px">刷题记录 / 错题集 / 模考成绩，通过你的 GitHub 私有仓库双向同步。手机版「我的」页用同一仓库配置即可。</p>
+      <div id="pcSyncState" class="small" style="margin-bottom:8px;color:${window.GHSync&&GHSync.ready()?"var(--ok)":"var(--dim)"}">${window.GHSync&&GHSync.ready()?"✓ 已配置":"未配置"}</div>
+      <div id="pcSyncCfg" style="display:${window.GHSync&&GHSync.ready()?"none":"block"}">
+        <input id="pcRepo" placeholder="私有仓库 例: dongliang1927/cdga-sync" style="width:100%;margin-bottom:8px">
+        <input id="pcToken" type="password" placeholder="fine-grained token（仅授权该仓库）" style="width:100%;margin-bottom:8px">
+        <button class="btn sm primary" id="pcSave">保存配置</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        ${window.GHSync&&GHSync.ready()?'<button class="btn sm primary" id="pcSyncNow">立即同步</button><button class="btn sm ghost" id="pcClear" style="color:var(--bad)">清除配置</button>':""}
+      </div>
     </div>`;
   const fileIn = el.querySelector("#pdfFile");
   let upMode = "practice";
@@ -811,6 +824,43 @@ views.banks = function(el){
       toast("导入完成"); views.banks(el);
     }catch(err){ toast("导入失败："+err.message); }
   };
+  /* ---- 记录云同步（键名适配：电脑 progress ↔ 手机 prog；wrong.ts ↔ lastTs）---- */
+  const pcLocal = ()=>{
+    // 电脑端 progress → 手机端 prog；wrong.lastTs → ts
+    const wrong = store.wrong();
+    const wrongM = {};
+    for (const k in wrong){ wrongM[k] = { count: wrong[k].count||0, ts: wrong[k].lastTs||0 }; }
+    return { prog: store.progress(), wrong: wrongM, exams: store.exams() };
+  };
+  const pcApply = d=>{
+    store.saveProgress(d.prog||{});
+    const wrong = {};
+    for (const k in (d.wrong||{})){ wrong[k] = { count: d.wrong[k].count||0, lastTs: d.wrong[k].ts||0 }; }
+    store.saveWrong(wrong);
+    store.saveExams(d.exams||[]);
+  };
+  const pcSv = el.querySelector("#pcSave");
+  if (pcSv) pcSv.onclick = ()=>{
+    const repo = el.querySelector("#pcRepo").value.trim();
+    const token = el.querySelector("#pcToken").value.trim();
+    if (!repo || !token){ toast("仓库和 token 都要填"); return; }
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)){ toast("仓库格式应为 用户名/仓库名"); return; }
+    GHSync.saveCfg({token, repo, path:"progress.json"});
+    toast("已保存，点「立即同步」");
+    views.banks(el);
+  };
+  const pcSn = el.querySelector("#pcSyncNow");
+  if (pcSn) pcSn.onclick = async ()=>{
+    toast("同步中…");
+    try{
+      const { merged } = await GHSync.sync(pcLocal());
+      pcApply(merged);
+      toast("同步完成");
+      views.banks(el);
+    }catch(e){ toast("同步失败：" + e.message, 3000); }
+  };
+  const pcCl = el.querySelector("#pcClear");
+  if (pcCl) pcCl.onclick = ()=>{ if(confirm("清除同步配置？（云端记录保留）")){ GHSync.clearCfg(); views.banks(el); } };
 };
 
 /* ---- PDF → 题库解析 ---- */
