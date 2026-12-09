@@ -82,6 +82,15 @@ input,select{font:inherit;color:var(--text);background:var(--bg2);border:1px sol
 .empty{color:var(--faint);text-align:center;padding:60px 0;font-size:14px}
 .rowline{display:flex;justify-content:space-between;align-items:center;padding:13px 0;border-bottom:1px solid var(--line);font-size:15px}
 .rowline:last-child{border:none}
+/* PDF 阅读 */
+.pg-holder{display:flex;justify-content:center;margin:0 auto 12px}
+.pg-ph{background:#20242b;border-radius:3px;display:block}
+#prBody canvas{display:block;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+#prBody.dark canvas{filter:invert(.92) hue-rotate(180deg) contrast(.92) brightness(.9)}
+.doc-item{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
+.doc-item .nm{flex:1;font-size:15px;color:var(--text)}
+.doc-item .mk{font-size:11px;color:var(--acc)}
+.doc-item .pg{font-size:12px;color:var(--faint);font-family:monospace}
 </style>
 </head>
 <body>
@@ -97,10 +106,27 @@ input,select{font:inherit;color:var(--text);background:var(--bg2);border:1px sol
     <button data-t="practice"><span class="ic">✎</span>练习</button>
     <button data-t="exam"><span class="ic">⏱</span>模考</button>
     <button data-t="wrong"><span class="ic">⚑</span>错题</button>
+    <button data-t="docs"><span class="ic">▤</span>资料</button>
     <button data-t="me"><span class="ic">☰</span>我的</button>
   </div>
 </div>
 <div id="toast"></div>
+<div id="pdfReader" style="display:none;position:fixed;inset:0;background:var(--bg);z-index:80;flex-direction:column">
+  <div class="top">
+    <button id="prBack" style="color:var(--acc);font-size:15px;padding:4px 8px">‹ 返回</button>
+    <span class="t" id="prTitle" style="flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+    <span id="prPage" class="muted small" style="font-family:monospace"></span>
+    <button id="prDark" class="sm" style="padding:4px 10px;font-size:13px;color:var(--dim)">🌙</button>
+  </div>
+  <div id="prBody" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 10px 60px;background:#0d0f12">
+    <div id="prLoading" class="empty">下载中…（首次打开需下载，之后离线可看）</div>
+  </div>
+  <div style="flex:none;display:flex;gap:10px;padding:8px 14px calc(env(safe-area-inset-bottom) + 8px);background:var(--bg2);border-top:1px solid var(--line)">
+    <button class="btn ghost sm" id="prZm" style="flex:1">－</button>
+    <button class="btn ghost sm" id="prFit" style="flex:1">适宽</button>
+    <button class="btn ghost sm" id="prZp" style="flex:1">＋</button>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -157,9 +183,9 @@ let quiz=null, curTab="home";
 function go(tab){
   curTab=tab;
   $$(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===tab));
-  $("#topTitle").textContent={home:"刷题",practice:"练习",exam:"模拟考",wrong:"错题集",me:"我的"}[tab];
+  $("#topTitle").textContent={home:"刷题",practice:"练习",exam:"模拟考",wrong:"错题集",me:"我的",docs:"资料"}[tab];
   $("#qTimer").style.display="none";
-  ({home:vHome,practice:vPractice,exam:vExam,wrong:vWrong,me:vMe})[tab]($("#main"));
+  ({home:vHome,practice:vPractice,exam:vExam,wrong:vWrong,me:vMe,docs:vDocs})[tab]($("#main"));
   $("#main").scrollTop=0;
 }
 $$(".tabs button").forEach(b=>b.onclick=()=>{
@@ -454,6 +480,227 @@ function vWrong(el){
     if(q) startPractice([q],"单题重练",null,0,true);
   });
 }
+
+/* ===== 资料库（PDF 阅读，连续滚动） ===== */
+const PDF_DOCS = [
+  {id:"dmbok2",  name:"DAMA-DMBOK2 指南（划线版）", file:"dmbok2.pdf",  pages:768},
+  {id:"hexin",   name:"DMBOK 核心考点",            file:"hexin.pdf",   pages:132},
+  {id:"beiji",   name:"CDGA 背记知识点",           file:"beiji.pdf",   pages:10},
+  {id:"chongci", name:"CDGA 考前冲刺考点",         file:"chongci.pdf", pages:25},
+  {id:"dagang",  name:"CDGA 课程大纲",             file:"dagang.pdf",  pages:2},
+];
+const PDF_BASES = ["pdf/", "https://cdn.jsdelivr.net/gh/dongliang1927/CDGA@main/pdf/"];
+
+/* IndexedDB 缓存已下载的 PDF（一次下载，离线可看） */
+const pdfCache = (function(){
+  let db=null;
+  function open(){ return new Promise((res,rej)=>{
+    if(db) return res(db);
+    const rq=indexedDB.open("mq_pdf",1);
+    rq.onupgradeneeded=e=>e.target.result.createObjectStore("pdf");
+    rq.onsuccess=e=>{db=e.target.result;res(db);};
+    rq.onerror=e=>rej(e.target.error);
+  });}
+  return {
+    async get(k){ try{const d=await open();return new Promise(res=>{const rq=d.transaction("pdf").objectStore("pdf").get(k);rq.onsuccess=()=>res(rq.result||null);rq.onerror=()=>res(null);});}catch(e){return null;} },
+    async put(k,v){ try{const d=await open();return new Promise(res=>{const tx=d.transaction("pdf","readwrite");tx.objectStore("pdf").put(v,k);tx.oncomplete=res;tx.onerror=res;});}catch(e){} },
+  };
+})();
+
+let pdfjsReady = null;
+function loadPdfJs(){
+  if (window.pdfjsLib) return Promise.resolve();
+  if (pdfjsReady) return pdfjsReady;
+  pdfjsReady = new Promise((res, rej)=>{
+    const s = document.createElement("script");
+    s.src = "lib/pdf.min.js";
+    s.onload = ()=>{ pdfjsLib.GlobalWorkerOptions.workerSrc = "lib/pdf.worker.min.js"; res(); };
+    s.onerror = ()=>{
+      // 本地文件场景下回退到 CDN
+      const s2 = document.createElement("script");
+      s2.src = "https://cdn.jsdelivr.net/gh/dongliang1927/CDGA@main/lib/pdf.min.js";
+      s2.onload = ()=>{ pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/gh/dongliang1927/CDGA@main/lib/pdf.worker.min.js"; res(); };
+      s2.onerror = rej;
+      document.head.appendChild(s2);
+    };
+    document.head.appendChild(s);
+  });
+  return pdfjsReady;
+}
+
+function vDocs(el){
+  const marks = LS.get("docmark", {});
+  el.innerHTML = `
+    <p class="muted small" style="margin:0 2px 12px">首次打开需联网下载（缓存在本机，之后离线可看）</p>
+    ${PDF_DOCS.map(d=>{
+      const mk = marks[d.id];
+      return `<div class="doc-item" data-doc="${d.id}">
+        <span style="font-size:22px">📄</span>
+        <span class="nm">${esc(d.name)}${mk?`<div class="mk">上次读到 P.${mk}</div>`:""}</span>
+        <span class="pg">${d.pages}页</span>
+      </div>`;
+    }).join("")}`;
+  el.querySelectorAll("[data-doc]").forEach(it=>it.onclick=()=>{
+    openPdfReader(PDF_DOCS.find(d=>d.id===it.dataset.doc));
+  });
+}
+
+let PR = null;   // {doc,pdf,page,zoom,built,rendered,pageH,pageW,pageEls}
+async function openPdfReader(doc){
+  $("#pdfReader").style.display = "flex";
+  $("#prTitle").textContent = doc.name;
+  $("#prBody").innerHTML = `<div id="prLoading" class="empty">加载中…</div>`;
+  $("#prBody").classList.toggle("dark", !!LS.get("docdark", false));
+  $("#prDark").style.color = LS.get("docdark",false) ? "var(--acc)" : "var(--dim)";
+  PR = {doc, pdf:null, page: LS.get("docmark",{})[doc.id]||1, zoom:0, built:false, rendered:{}, pageEls:[]};
+  try{
+    await loadPdfJs();
+    let buf = await pdfCache.get(doc.id);
+    if (!buf){
+      $("#prLoading").textContent = "下载中…（" + doc.name + "，首次需下载）";
+      let lastErr = null;
+      for (const base of PDF_BASES){
+        try{
+          const r = await fetch(base + doc.file);
+          if (!r.ok) { lastErr = "HTTP "+r.status; continue; }
+          buf = await r.arrayBuffer();
+          break;
+        }catch(e){ lastErr = e.message; }
+      }
+      if (!buf) throw new Error("下载失败：" + lastErr);
+      pdfCache.put(doc.id, buf);
+    }
+    $("#prLoading").textContent = "解析中…";
+    PR.pdf = await pdfjsLib.getDocument({data: buf}).promise;
+    await buildPages();
+  }catch(e){
+    $("#prBody").innerHTML = `<div class="empty">${esc(e.message)}<br><span class="small">联网后重试</span></div>`;
+  }
+}
+async function buildPages(){
+  const st = PR; if (!st || !st.pdf) return;
+  const body = $("#prBody");
+  if (!st.zoom){
+    const p1 = await st.pdf.getPage(1);
+    const base = p1.getViewport({scale:1});
+    st.zoom = Math.min(2.5, Math.max(.3, (body.clientWidth-24)/base.width));
+  }
+  body.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  st.pageEls = [];
+  for (let n=1;n<=st.pdf.numPages;n++){
+    const h = document.createElement("div");
+    h.className = "pg-holder"; h.dataset.pg = n;
+    const ph = document.createElement("div");
+    ph.className = "pg-ph"; ph.dataset.pg = n;
+    h.appendChild(ph); frag.appendChild(h); st.pageEls.push(h);
+  }
+  body.appendChild(frag);
+  st.built = true; st.rendered = {};
+  // 占位尺寸（用首页近似）
+  const p1 = await st.pdf.getPage(1);
+  const vp1 = p1.getViewport({scale: st.zoom});
+  st.pageW = Math.round(vp1.width); st.pageH = Math.round(vp1.height);
+  body.querySelectorAll(".pg-ph").forEach(ph=>{ ph.style.width=st.pageW+"px"; ph.style.height=st.pageH+"px"; });
+  if (st._scrollH) body.removeEventListener("scroll", st._scrollH);
+  st._scrollH = ()=>onPrScroll();
+  body.addEventListener("scroll", st._scrollH, {passive:true});
+  renderVisiblePages();
+  scrollToPdfPage(st.page, false);
+  $("#prPage").textContent = st.page + " / " + st.pdf.numPages;
+}
+async function renderVisiblePages(){
+  const st = PR; if (!st || !st.pdf || !st.built) return;
+  const body = $("#prBody");
+  const top = body.scrollTop, bottom = top + body.clientHeight;
+  const gap = 12, h = (st.pageH||800)+gap;
+  let firstVis = Math.max(1, Math.floor(top/h)+1), lastVis = Math.min(st.pdf.numPages, Math.floor(bottom/h)+1);
+  for (let n=Math.max(1,firstVis-1); n<=Math.min(st.pdf.numPages,lastVis+1); n++){
+    if (st.rendered[n]) continue;
+    st.rendered[n] = true;
+    renderPdfPage(n);
+  }
+}
+async function renderPdfPage(n){
+  const st = PR; if (!st || !st.pdf) return;
+  const holder = st.pageEls[n-1]; if (!holder) return;
+  const ph = holder.querySelector(".pg-ph"); if (!ph) return;
+  try{
+    const page = await st.pdf.getPage(n);
+    const dpr = window.devicePixelRatio || 1;
+    const vp = page.getViewport({scale: st.zoom * Math.min(dpr,2)*1.2});
+    const cvp = page.getViewport({scale: st.zoom});
+    const canvas = document.createElement("canvas");
+    canvas.width = vp.width; canvas.height = vp.height;
+    canvas.style.width = Math.round(cvp.width)+"px";
+    canvas.style.height = Math.round(cvp.height)+"px";
+    await page.render({canvasContext: canvas.getContext("2d"), viewport: vp}).promise;
+    ph.replaceWith(canvas);
+  }catch(e){}
+}
+let prRaf = null;
+function onPrScroll(){
+  if (prRaf) return;
+  prRaf = requestAnimationFrame(()=>{
+    prRaf = null;
+    const st = PR; if (!st || !st.built) return;
+    renderVisiblePages();
+    const body = $("#prBody");
+    const gap = 12, h = (st.pageH||800)+gap;
+    const cur = Math.min(st.pdf.numPages, Math.max(1, Math.floor((body.scrollTop + body.clientHeight/3)/h)+1));
+    if (cur !== st.page){
+      st.page = cur;
+      $("#prPage").textContent = cur + " / " + st.pdf.numPages;
+      const m = LS.get("docmark",{}); m[st.doc.id]=cur; LS.set("docmark",m);
+    }
+  });
+}
+function scrollToPdfPage(n, smooth=true){
+  const st = PR; if (!st || !st.built) return;
+  const holder = st.pageEls[n-1]; if (!holder) return;
+  st.page = n;
+  const y = holder.offsetTop - 12;
+  const body = $("#prBody");
+  if (body.scrollTo) body.scrollTo({top:y, behavior: smooth?"smooth":"auto"});
+  else body.scrollTop = y;
+  $("#prPage").textContent = n + " / " + st.pdf.numPages;
+  const m = LS.get("docmark",{}); m[st.doc.id]=n; LS.set("docmark",m);
+}
+function zoomPdf(dz){
+  const st = PR; if (!st || !st.pdf) return;
+  st.zoom = Math.min(4, Math.max(.3, st.zoom+dz));
+  const keep = st.page;
+  st.built = false; st.rendered = {}; st.pageEls = [];
+  buildPages().then(()=>scrollToPdfPage(keep,false));
+}
+$("#prBack").onclick = ()=>{ $("#pdfReader").style.display="none"; if (curTab==="docs") vDocs($("#main")); };
+$("#prDark").onclick = ()=>{
+  const on = !LS.get("docdark", false);
+  LS.set("docdark", on);
+  $("#prBody").classList.toggle("dark", on);
+  $("#prDark").style.color = on ? "var(--acc)" : "var(--dim)";
+};
+$("#prZp").onclick = ()=>zoomPdf(.15);
+$("#prZm").onclick = ()=>zoomPdf(-.15);
+$("#prFit").onclick = ()=>{ if(PR){PR.zoom=0; const keep=PR.page; PR.built=false; PR.rendered={}; PR.pageEls=[]; buildPages().then(()=>scrollToPdfPage(keep,false));} };
+/* iOS 捏合缩放（gesture 事件） */
+(function(){
+  const body = $("#prBody");
+  let g0 = 0, z0 = 1;
+  body.addEventListener("gesturestart", e=>{ e.preventDefault(); if(PR){g0=e.scale; z0=PR.zoom||1;} }, {passive:false});
+  body.addEventListener("gesturechange", e=>{
+    e.preventDefault();
+    const st = PR; if (!st || !st.pdf || !g0) return;
+    const nz = Math.min(4, Math.max(.3, z0*(e.scale/g0)));
+    if (Math.abs(nz-st.zoom)>.02){
+      st.zoom = nz;
+      clearTimeout(st._pz);
+      const keep = st.page;
+      st._pz = setTimeout(()=>{ st.built=false; st.rendered={}; st.pageEls=[]; buildPages().then(()=>scrollToPdfPage(keep,false)); }, 200);
+    }
+  }, {passive:false});
+  body.addEventListener("gestureend", e=>{ e.preventDefault(); g0=0; }, {passive:false});
+})();
 
 function vMe(el){
   const prog=S.prog(),exams=S.exams(),wrongN=Object.keys(S.wrong()).length;
