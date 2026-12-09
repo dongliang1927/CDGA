@@ -320,6 +320,7 @@ function startPractice(questions, label, opts){
     mode:"practice", running:true, qs:questions,
     idx: Math.min(opts.startIdx||0, Math.max(0, questions.length-1)),
     label, sid: opts.sid||null, drill: !!opts.drill, fromWrong: !!opts.fromWrong,
+    done: {},          // {idx:{pick,ok}} 本次练习会话的作答痕迹，返回上一条时保留
   };
   renderQuiz();
 }
@@ -494,7 +495,8 @@ function renderQuiz(){
   main.innerHTML = `<div class="view on"><div class="wrap" id="vwrap"></div></div>`;
   const el = $("#vwrap");
   const isExam = st.mode === "exam";
-  const picked = isExam ? st.answers[st.idx] : st.picked;
+  const rec = !isExam ? (st.done && st.done[st.idx]) : null;   // 练习：本题作答痕迹
+  const picked = isExam ? st.answers[st.idx] : (rec ? rec.pick : null);
   el.innerHTML = `
     <div class="quiz-top">
       <button class="btn sm" id="backBtn">← 返回</button>
@@ -510,10 +512,17 @@ function renderQuiz(){
       </div>
       <div class="qstem">${esc(q.stem)}</div>
       <div id="opts">
-        ${Object.entries(q.options).map(([k,v])=>`
-          <div class="opt" data-k="${k}">
+        ${Object.entries(q.options).map(([k,v])=>{
+          let cls = "opt";
+          if (!isExam && rec){
+            cls += " dis";
+            if (k === q.answer) cls += " right";
+            else if (k === rec.pick && !rec.ok) cls += " wrong";
+          }
+          return `<div class="${cls}" data-k="${k}">
             <span class="k">${k}</span><span class="v">${esc(v)}</span>
-          </div>`).join("")}
+          </div>`;
+        }).join("")}
       </div>
       <div class="q-actions">
         ${isExam
@@ -522,8 +531,8 @@ function renderQuiz(){
           : `<button class="btn" id="showAnsBtn">查看释义</button>
              <button class="btn" id="aiBtn">AI 解读</button>`}
       </div>
-      <div class="ansbox" id="ansbox">
-        <div class="row"><span class="lbl">标准释义</span><span class="val ok" style="color:var(--ok)"><b>${q.answer}</b>${q.options[q.answer]?" — "+esc(q.options[q.answer]):""}</span></div>
+      <div class="ansbox ${!isExam && rec ? "on":""}" id="ansbox">
+        <div class="row"><span class="lbl">标准释义</span><span class="val ok" id="ansLine" style="color:var(--ok)">${!isExam && rec ? `你的选择 <b style="color:${rec.ok?"var(--ok)":"var(--bad)"}">${rec.pick}</b> · 标准释义 ` : ""}<b style="color:var(--ok)">${q.answer}</b>${q.options[q.answer]?" — "+esc(q.options[q.answer]):""}</span></div>
         ${q.explain?`<div class="row"><span class="lbl">参考解析</span><span class="val">${esc(q.explain)}</span></div>`:""}
         <div class="row" id="aiRow" style="display:none"><span class="lbl">AI 解读</span><span class="val" id="aiText"></span></div>
       </div>
@@ -551,9 +560,9 @@ function renderQuiz(){
   } else {
     el.querySelector("#backBtn").onclick = ()=>{ savePracticeMark(); quizState=null; go("practice"); };
     optEls.forEach(o=>o.onclick = ()=>{
-      if (st.answered) return;
-      st.picked = o.dataset.k; st.answered = true;
-      const ok = st.picked === q.answer;
+      if (st.done[st.idx]) return;              // 已作答过，保留痕迹不再重复
+      const ok = o.dataset.k === q.answer;
+      st.done[st.idx] = {pick: o.dataset.k, ok};
       optEls.forEach(x=>{
         x.classList.add("dis");
         if (x.dataset.k === q.answer) x.classList.add("right");
@@ -580,20 +589,20 @@ function renderQuiz(){
         setTimeout(()=>{
           if (quizState !== st || st.idx !== myIdx || st.mode !== "practice") return;
           if (st.idx+1 >= st.qs.length){ clearPracticeMark(); toast("本范围浏览完成"); quizState=null; go("practice"); return; }
-          st.idx++; st.picked=null; st.answered=false; savePracticeMark(); renderQuiz();
+          st.idx++; savePracticeMark(); renderQuiz();
         }, 700);
       }
     });
     el.querySelector("#showAnsBtn").onclick = ()=>revealPractice(el, q, st, null, true);
     el.querySelector("#aiBtn").onclick = ()=>aiExplain(q, el.querySelector("#aiText"), el);
-    el.querySelector("#prevQ").onclick = ()=>{ st.idx--; st.picked=null; st.answered=false; savePracticeMark(); renderQuiz(); };
+    el.querySelector("#prevQ").onclick = ()=>{ st.idx--; savePracticeMark(); renderQuiz(); };
     el.querySelector("#nextQ").onclick = ()=>{
       if (st.idx+1 >= st.qs.length){
         clearPracticeMark();
         toast("本范围浏览完成");
         quizState = null; go("practice"); return;
       }
-      st.idx++; st.picked=null; st.answered=false; savePracticeMark(); renderQuiz();
+      st.idx++; savePracticeMark(); renderQuiz();
     };
   }
 }
@@ -603,7 +612,7 @@ function savePracticeMark(){
   const st = quizState;
   if (!st || st.mode!=="practice" || !st.sid || st.drill) return;
   const marks = LS.get("pmarks", {});
-  const nextIdx = st.answered ? st.idx+1 : st.idx;   // 当前条已作答则从下一条继续
+  const nextIdx = (st.done && st.done[st.idx]) ? st.idx+1 : st.idx;   // 当前条已作答则从下一条继续
   if (nextIdx >= st.qs.length){ delete marks[st.sid]; }
   else marks[st.sid] = nextIdx;
   LS.set("pmarks", marks);
@@ -644,11 +653,12 @@ $("#quitExamBtn").addEventListener("click", quitExam);
 function revealPractice(el, q, st, ok, manual){
   const box = el.querySelector("#ansbox");
   box.classList.add("on");
-  const first = box.querySelector(".row .val");
-  if (st.answered){
-    first.innerHTML = `你的选择 <b class="${ok?"ok":"bad"}" style="color:${ok?"var(--ok)":"var(--bad)"}">${st.picked}</b> · 标准释义 <b style="color:var(--ok)">${q.answer}</b>${q.options[q.answer]?" — "+esc(q.options[q.answer]):""}`;
+  const first = box.querySelector("#ansLine") || box.querySelector(".row .val");
+  const rec = st.done && st.done[st.idx];
+  if (rec){
+    first.innerHTML = `你的选择 <b style="color:${rec.ok?"var(--ok)":"var(--bad)"}">${rec.pick}</b> · 标准释义 <b style="color:var(--ok)">${q.answer}</b>${q.options[q.answer]?" — "+esc(q.options[q.answer]):""}`;
   }
-  if (manual && !st.answered){
+  if (manual && !rec){
     el.querySelectorAll(".opt").forEach(x=>{
       x.classList.add("dis");
       if (x.dataset.k === q.answer) x.classList.add("right");
