@@ -574,6 +574,15 @@ function renderQuiz(){
         const w = store.wrong();
         if (w[q.id]){ delete w[q.id]; store.saveWrong(w); toast("已攻克，移出异常记录"); }
       }
+      // 答对：短暂高亮后自动下一题；答错停住看解析
+      if (ok){
+        const myIdx = st.idx;
+        setTimeout(()=>{
+          if (quizState !== st || st.idx !== myIdx || st.mode !== "practice") return;
+          if (st.idx+1 >= st.qs.length){ clearPracticeMark(); toast("本范围浏览完成"); quizState=null; go("practice"); return; }
+          st.idx++; st.picked=null; st.answered=false; savePracticeMark(); renderQuiz();
+        }, 700);
+      }
     });
     el.querySelector("#showAnsBtn").onclick = ()=>revealPractice(el, q, st, null, true);
     el.querySelector("#aiBtn").onclick = ()=>aiExplain(q, el.querySelector("#aiText"), el);
